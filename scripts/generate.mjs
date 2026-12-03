@@ -1,0 +1,759 @@
+#!/usr/bin/env node
+/**
+ * generate.mjs
+ * Membuat kartu profil GitHub (SVG) bergaya pixel-art, tanpa layanan berbayar.
+ *
+ * Data yang dipakai:
+ *  - REST GitHub API  (profil, repo, commit publik)  -> tanpa token pun jalan
+ *  - GraphQL GitHub   (kontribusi, streak, pinned)   -> perlu GITHUB_TOKEN
+ *  - Open-Meteo       (cuaca, tanpa API key)         -> fallback kalau offline
+ *
+ * Semua gambar dibuat sebagai bentuk vektor: tidak ada gambar eksternal,
+ * jadi aman ditampilkan GitHub di dalam README.
+ */
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
+import path from 'node:path'
+import { decodePng } from './png.mjs'
+import { decodeJpeg } from './jpeg.mjs'
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const TOKEN = process.env.GITHUB_TOKEN || ''
+const API = 'https://api.github.com'
+
+/* ------------------------------------------------------------------ utils */
+const n = (v) => Math.round(v * 100) / 100
+const esc = (s) =>
+  String(s ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+
+const FONT = "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'Courier New', monospace"
+
+function rect(x, y, w, h, fill, extra = '') {
+  return `<rect x="${n(x)}" y="${n(y)}" width="${n(w)}" height="${n(h)}" fill="${fill}"${extra ? ' ' + extra : ''}/>`
+}
+
+function text(x, y, str, opts = {}) {
+  const {
+    size = 12,
+    fill = '#c9d4e0',
+    weight = 400,
+    anchor = 'start',
+    spacing = 0,
+    opacity = 1,
+    transform = '',
+  } = opts
+  const attrs = [
+    `x="${n(x)}"`,
+    `y="${n(y)}"`,
+    `font-size="${size}"`,
+    `fill="${fill}"`,
+    `font-weight="${weight}"`,
+    `text-anchor="${anchor}"`,
+  ]
+  if (spacing) attrs.push(`letter-spacing="${spacing}"`)
+  if (opacity !== 1) attrs.push(`opacity="${opacity}"`)
+  if (transform) attrs.push(`transform="${transform}"`)
+  return `<text ${attrs.join(' ')}>${esc(str)}</text>`
+}
+
+function wrap(str, max) {
+  const words = String(str).split(/\s+/)
+  const lines = []
+  let line = ''
+  for (const word of words) {
+    if (!line) line = word
+    else if ((line + ' ' + word).length <= max) line += ' ' + word
+    else {
+      lines.push(line)
+      line = word
+    }
+  }
+  if (line) lines.push(line)
+  return lines
+}
+
+const fmt = (v) => {
+  if (!Number.isFinite(v)) return '—'
+  if (v >= 1000) return (v / 1000).toFixed(v >= 10000 ? 0 : 1).replace('.0', '') + 'K'
+  return String(v)
+}
+
+const truncate = (s, max) => (String(s ?? '').length > max ? String(s).slice(0, max - 1) + '…' : String(s ?? ''))
+
+/* --------------------------------------------------------------- fetching */
+async function getJson(url, headers = {}) {
+  const res = await fetch(url, {
+    headers: { 'user-agent': 'profile-card-generator', ...headers },
+    signal: AbortSignal.timeout(20000),
+  })
+  if (!res.ok) throw new Error(`${url} -> ${res.status}`)
+  return res.json()
+}
+
+async function getGraphql(query, variables) {
+  if (!TOKEN) return null
+  const res = await fetch(`${API}/graphql`, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${TOKEN}`,
+      'content-type': 'application/json',
+      'user-agent': 'profile-card-generator',
+    },
+    body: JSON.stringify({ query, variables }),
+    signal: AbortSignal.timeout(20000),
+  })
+  if (!res.ok) throw new Error(`graphql -> ${res.status}`)
+  const json = await res.json()
+  if (json.errors) throw new Error(json.errors.map((e) => e.message).join('; '))
+  return json.data
+}
+
+function streakOf(days) {
+  let best = 0
+  let run = 0
+  for (const d of days) {
+    if (d.count > 0) {
+      run++
+      best = Math.max(best, run)
+    } else run = 0
+  }
+  let i = days.length - 1
+  if (i >= 0 && days[i].count === 0) i-- // hari ini belum commit, ambil dari kemarin
+  let current = 0
+  while (i >= 0 && days[i].count > 0) {
+    current++
+    i--
+  }
+  return { best, current }
+}
+
+const LANG_COLORS = {
+  JavaScript: '#f1e05a',
+  TypeScript: '#3178c6',
+  Python: '#3572A5',
+  HTML: '#e34c26',
+  CSS: '#563d7c',
+  Java: '#b07219',
+  C: '#555555',
+  'C++': '#f34b7d',
+  'C#': '#178600',
+  Go: '#00ADD8',
+  Rust: '#dea584',
+  PHP: '#4F5D95',
+  Ruby: '#701516',
+  Shell: '#89e051',
+  Vue: '#41b883',
+  Svelte: '#ff3e00',
+  Dart: '#00B4AB',
+  Kotlin: '#A97BFF',
+  Swift: '#F05138',
+  Jupyter: '#DA5B0B',
+  'Jupyter Notebook': '#DA5B0B',
+}
+
+async function fetchProfile(cfg) {
+  const headers = TOKEN ? { authorization: `Bearer ${TOKEN}` } : {}
+  const login = cfg.username
+  const out = {
+    login,
+    name: cfg.displayName || login,
+    bio: cfg.bio || '',
+    location: cfg.location?.city || '',
+    followers: 0,
+    repos: [],
+    commits: [],
+    stats: { commits: NaN, prs: NaN, stars: 0, streak: NaN, current: NaN },
+    languages: [],
+    avatar: null,
+  }
+
+  // REST: profil + repo (maks 2 halaman)
+  try {
+    const user = await getJson(`${API}/users/${login}`, headers)
+    out.name = cfg.displayName || user.name || login
+    out.bio = cfg.bio || user.bio || ''
+    out.location = cfg.location?.city || user.location || ''
+    out.followers = user.followers ?? 0
+    out.avatar = `${user.avatar_url}${user.avatar_url.includes('?') ? '&' : '?'}s=128`
+  } catch (err) {
+    console.warn('[warn] profil gagal diambil:', err.message)
+  }
+
+  try {
+    const pages = await Promise.all([
+      getJson(`${API}/users/${login}/repos?per_page=100&page=1&sort=pushed`, headers),
+      getJson(`${API}/users/${login}/repos?per_page=100&page=2&sort=pushed`, headers).catch(() => []),
+    ])
+    const repos = pages.flat().filter((r) => !r.fork)
+    out.repos = repos.map((r) => ({
+      name: r.name,
+      description: r.description || '',
+      stars: r.stargazers_count || 0,
+      language: r.language || '',
+      pushed: r.pushed_at,
+    }))
+    out.stats.stars = out.repos.reduce((a, r) => a + r.stars, 0)
+  } catch (err) {
+    console.warn('[warn] repo gagal diambil:', err.message)
+  }
+
+  // Commit terakhir dari events publik
+  try {
+    const events = await getJson(`${API}/users/${login}/events/public?per_page=50`, headers)
+    const commits = []
+    for (const ev of events) {
+      if (ev.type !== 'PushEvent') continue
+      for (const c of ev.payload?.commits || []) {
+        const msg = (c.message || '').split('\n')[0]
+        if (!msg) continue
+        commits.push({ hash: (c.sha || '').slice(0, 7), msg })
+        if (commits.length >= 8) break
+      }
+      if (commits.length >= 8) break
+    }
+    out.commits = commits
+  } catch (err) {
+    console.warn('[warn] commit gagal diambil:', err.message)
+  }
+
+  // GraphQL: kontribusi, streak, pinned
+  try {
+    const data = await getGraphql(
+      `query ($login: String!) {
+        user(login: $login) {
+          contributionsCollection {
+            totalCommitContributions
+            totalPullRequestContributions
+            contributionCalendar { weeks { contributionDays { contributionCount } } }
+          }
+          pinnedItems(first: 6, types: [REPOSITORY]) {
+            nodes { ... on Repository { name description stargazerCount primaryLanguage { name } } }
+          }
+        }
+      }`,
+      { login },
+    )
+    if (data?.user) {
+      const cc = data.user.contributionsCollection
+      out.stats.commits = cc.totalCommitContributions
+      out.stats.prs = cc.totalPullRequestContributions
+      const days = cc.contributionCalendar.weeks.flatMap((w) =>
+        w.contributionDays.map((d) => ({ count: d.contributionCount })),
+      )
+      const s = streakOf(days)
+      out.stats.streak = s.best
+      out.stats.current = s.current
+
+      const pinned = (data.user.pinnedItems?.nodes || []).filter(Boolean)
+      if (pinned.length) {
+        out.pinned = pinned.map((p) => ({
+          name: p.name,
+          description: p.description || '',
+          stars: p.stargazerCount || 0,
+          language: p.primaryLanguage?.name || '',
+        }))
+      }
+    }
+  } catch (err) {
+    console.warn('[warn] GraphQL gagal (butuh GITHUB_TOKEN):', err.message)
+  }
+
+  // Buku di rak = bahasa pemrograman yang paling sering dipakai
+  const counts = new Map()
+  for (const r of out.repos) if (r.language) counts.set(r.language, (counts.get(r.language) || 0) + 1)
+  out.languages = [...counts.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 6)
+    .map(([name, count]) => ({ name, count, color: LANG_COLORS[name] || '#8b9aab' }))
+
+  return out
+}
+
+async function fetchWeather(loc) {
+  const fallback = { temp: null, code: 0, isDay: true }
+  if (!loc || typeof loc.latitude !== 'number' || typeof loc.longitude !== 'number') return fallback
+  const url =
+    'https://api.open-meteo.com/v1/forecast?latitude=' +
+    loc.latitude +
+    '&longitude=' +
+    loc.longitude +
+    '&current=temperature_2m,weather_code,is_day&timezone=' +
+    encodeURIComponent(loc.timezone || 'auto')
+  try {
+    const json = await getJson(url)
+    const cur = json.current || {}
+    return {
+      temp: Math.round(cur.temperature_2m),
+      code: cur.weather_code ?? 0,
+      isDay: cur.is_day === 1,
+    }
+  } catch (err) {
+    console.warn('[warn] cuaca gagal diambil:', err.message)
+    return fallback
+  }
+}
+
+/* -------------------------------------------------------------- avatar art */
+async function pixelAvatar(url, grid = 22) {
+  const res = await fetch(url, { signal: AbortSignal.timeout(20000), headers: { 'user-agent': 'profile-card' } })
+  if (!res.ok) throw new Error(`avatar -> ${res.status}`)
+  const buf = Buffer.from(await res.arrayBuffer())
+  const img = buf[0] === 0xff && buf[1] === 0xd8 ? decodeJpeg(buf) : decodePng(buf)
+  const cell = Math.min(img.width, img.height) / grid
+  const ox = (img.width - cell * grid) / 2
+  const oy = (img.height - cell * grid) / 2
+  const quant = (v) => Math.round((v / 30)) * 30
+  const rows = []
+
+  for (let gy = 0; gy < grid; gy++) {
+    const runs = []
+    for (let gx = 0; gx < grid; gx++) {
+      let r = 0
+      let g = 0
+      let b = 0
+      let hits = 0
+      const y0 = Math.floor(oy + gy * cell)
+      const y1 = Math.max(y0 + 1, Math.floor(oy + (gy + 1) * cell))
+      const x0 = Math.floor(ox + gx * cell)
+      const x1 = Math.max(x0 + 1, Math.floor(ox + (gx + 1) * cell))
+
+      for (let y = y0; y < y1; y++) {
+        for (let x = x0; x < x1; x++) {
+          const i = (y * img.width + x) * 4
+          if (img.data[i + 3] < 40) continue
+          r += img.data[i]
+          g += img.data[i + 1]
+          b += img.data[i + 2]
+          hits++
+        }
+      }
+
+      if (!hits) {
+        runs.push(null)
+        continue
+      }
+      const hex =
+        '#' +
+        [r, g, b]
+          .map((v) =>
+            Math.min(240, Math.max(20, quant(v / hits)))
+              .toString(16)
+              .padStart(2, '0'),
+          )
+          .join('')
+      runs.push(hex)
+    }
+    rows.push(runs)
+  }
+  return { grid, rows }
+}
+
+function renderAvatar(pixels, x, y, size, fallbackInitial) {
+  if (!pixels) {
+    return (
+      rect(x, y, size, size, '#1b2130') +
+      text(x + size / 2, y + size / 2 + size * 0.18, fallbackInitial, {
+        size: size * 0.45,
+        fill: '#7ee787',
+        weight: 700,
+        anchor: 'middle',
+      })
+    )
+  }
+  const cell = size / pixels.grid
+  let out = ''
+  pixels.rows.forEach((row, ry) => {
+    let rx = 0
+    while (rx < row.length) {
+      const color = row[rx]
+      let run = 1
+      while (rx + run < row.length && row[rx + run] === color) run++
+      if (color) out += rect(x + rx * cell, y + ry * cell, run * cell + 0.4, cell + 0.4, color)
+      rx += run
+    }
+  })
+  return out
+}
+
+/* ------------------------------------------------------------------- art */
+const C = {
+  wall: '#1b2130',
+  wallDark: '#161b27',
+  floor: '#3b2b1d',
+  floorLine: '#2f2216',
+  deskTop: '#6f4b2f',
+  deskFace: '#4a3120',
+  metal: '#2b3242',
+  metalLight: '#3d475c',
+  ink: '#0a0e16',
+  accent: '#7ee787',
+  text: '#e6ecf3',
+  muted: '#8b9aab',
+  dim: '#5d6b7c',
+}
+
+const STEP = 15
+const VISIBLE_LINES = 6
+
+function weatherIcon(kind) {
+  if (kind === 'sun') {
+    return (
+      `<g>` +
+      `<circle cx="0" cy="0" r="9" fill="#f5d76e"/>` +
+      [0, 45, 90, 135, 180, 225, 270, 315]
+        .map((a) => {
+          const rad = (a * Math.PI) / 180
+          const x1 = Math.cos(rad) * 12
+          const y1 = Math.sin(rad) * 12
+          const x2 = Math.cos(rad) * 16
+          const y2 = Math.sin(rad) * 16
+          return `<line x1="${n(x1)}" y1="${n(y1)}" x2="${n(x2)}" y2="${n(y2)}" stroke="#f5d76e" stroke-width="3" stroke-linecap="round"/>`
+        })
+        .join('') +
+      `</g>`
+    )
+  }
+  if (kind === 'moon') {
+    return (
+      `<g>` +
+      `<circle cx="0" cy="0" r="10" fill="#f2e6b0"/>` +
+      `<circle cx="5" cy="-3" r="8" fill="#16233c"/>` +
+      `<circle cx="11" cy="8" r="1.2" fill="#f2e6b0"/>` +
+      `</g>`
+    )
+  }
+  const drops =
+    kind === 'rain'
+      ? [0, 8, 16].map((dx) => `<line x1="${-8 + dx}" y1="12" x2="${-11 + dx}" y2="20" stroke="#7fb6e0" stroke-width="2.5" stroke-linecap="round"/>`).join('')
+      : ''
+  const bolt = kind === 'storm' ? `<path d="M0 10 L-5 20 L1 20 L-3 29 L6 17 L0 17 Z" fill="#f5d76e"/>` : ''
+  return (
+    `<g>` +
+    `<rect x="-17" y="-6" width="34" height="16" rx="8" fill="#b9c8da"/>` +
+    `<circle cx="-6" cy="-6" r="9" fill="#cdd9e8"/>` +
+    `<circle cx="7" cy="-3" r="7" fill="#cdd9e8"/>` +
+    drops +
+    bolt +
+    `</g>`
+  )
+}
+
+function weatherKind(code, isDay) {
+  if ([95, 96, 99].includes(code)) return 'storm'
+  if (code >= 71 && code <= 77) return 'snow'
+  if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82)) return 'rain'
+  if (code >= 45 && code <= 48) return 'cloud'
+  if (code <= 1) return isDay ? 'sun' : 'moon'
+  return 'cloud'
+}
+
+function buildRoom(data, cfg) {
+  const accent = cfg.accent || C.accent
+  let s = ''
+
+  /* lantai + dinding */
+  s += rect(0, 0, 900, 238, C.wall)
+  for (let x = 0; x < 900; x += 60) s += rect(x, 0, 1, 238, '#ffffff', 'opacity="0.02"')
+  s += rect(0, 0, 900, 8, C.wallDark)
+  s += rect(0, 232, 900, 6, '#241f17')
+  s += rect(0, 238, 900, 62, C.floor)
+  for (let y = 252; y < 300; y += 14) s += rect(0, y, 900, 1, C.floorLine)
+  for (let i = 0; i < 5; i++) s += rect(90 + i * 180, 238, 1, 62, C.floorLine)
+
+  /* jendela + cuaca */
+  const kind = weatherKind(data.weather.code, data.weather.isDay)
+  const skyId = data.weather.isDay ? 'skyDay' : 'skyNight'
+  s += `<defs>
+    <linearGradient id="skyDay" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2f6fa8"/><stop offset="1" stop-color="#8dc0e4"/>
+    </linearGradient>
+    <linearGradient id="skyNight" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0b1526"/><stop offset="1" stop-color="#1b2c47"/>
+    </linearGradient>
+    <clipPath id="screen"><rect x="326" y="88" width="260" height="92"/></clipPath>
+    <linearGradient id="fadeTop" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0b1017" stop-opacity="1"/><stop offset="1" stop-color="#0b1017" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="fadeBottom" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#0b1017" stop-opacity="1"/><stop offset="1" stop-color="#0b1017" stop-opacity="0"/>
+    </linearGradient>
+  </defs>`
+  s += rect(52, 44, 156, 124, C.metalLight, 'rx="4"')
+  s += rect(58, 50, 144, 112, `url(#${skyId})`)
+  s += rect(152, 60, 2, 2, '#ffffff', 'opacity="0.8"')
+  s += rect(96, 74, 1.5, 1.5, '#ffffff', 'opacity="0.55"')
+  s += rect(170, 96, 1.5, 1.5, '#ffffff', 'opacity="0.45"')
+  s += `<g transform="translate(150 96)">${weatherIcon(kind)}</g>`
+  s += rect(128, 50, 4, 112, C.metalLight)
+  s += rect(58, 102, 144, 4, C.metalLight)
+  s += rect(46, 166, 168, 8, '#4a5a78', 'rx="2"')
+  if (data.weather.temp !== null) {
+    s += text(66, 148, `${data.weather.temp}°C`, { size: 12, fill: '#dceaf6', weight: 700 })
+    s += text(66, 159, String(cfg.location?.city || '').toUpperCase(), { size: 7, fill: '#a9c4dc', spacing: 1 })
+  }
+
+  /* papan nama */
+  s += rect(252, 22, 400, 52, '#000000', 'rx="7" opacity="0.35"')
+  s += rect(250, 20, 400, 52, '#e8e4d7', 'rx="6" stroke="#a8a394" stroke-width="2"')
+  s += rect(258, 27, 384, 38, 'none', 'rx="4" stroke="#bdb8a7" stroke-width="1"')
+  s += text(450, 51, String(data.name).toUpperCase(), {
+    size: 23,
+    fill: '#22221e',
+    weight: 700,
+    anchor: 'middle',
+    spacing: 5,
+  })
+
+  /* monitor */
+  s += rect(316, 80, 280, 112, C.metal, 'rx="9" stroke="#3d475c" stroke-width="2"')
+  s += rect(326, 88, 260, 92, '#0b1017', 'rx="3"')
+  s += `<circle cx="338" cy="96" r="2.5" fill="${accent}"/>`
+  s += rect(346, 92, 70, 7, '#14301f', 'rx="2"')
+
+  const commits = (data.commits.length ? data.commits : (cfg.fallbackCommits || []).map((m) => ({ hash: '0000000', msg: m }))).slice(0, VISIBLE_LINES)
+  const lineTwo = (entry, y) =>
+    text(332, y, entry.hash, { size: 9, fill: '#3c5c4c' }) +
+    text(386, y, truncate(entry.msg, 34), { size: 9, fill: '#8fa2b5' })
+
+  let list = ''
+  commits.forEach((entry, i) => {
+    list += lineTwo(entry, 108 + i * STEP)
+  })
+  commits.forEach((entry, i) => {
+    list += lineTwo(entry, 108 + (i + commits.length) * STEP)
+  })
+  // sorotan kuning di baris paling atas, seperti sticky note di layar
+  list += rect(378, 96, 3, 11, '#f2d16b')
+  list += rect(504, 92, 26, 7, '#f2d16b', 'rx="1" opacity="0.85"')
+  s += `<g clip-path="url(#screen)">
+    ${rect(326, 88, 260, 11, 'url(#fadeTop)')}
+    ${rect(326, 169, 260, 11, 'url(#fadeBottom)')}
+    <g>
+      <animateTransform attributeName="transform" type="translate" from="0 0" to="0 ${-commits.length * STEP}" dur="24s" repeatCount="indefinite"/>
+      ${list}
+    </g>
+  </g>`
+  s += `<circle cx="580" cy="174" r="2" fill="#3f4f61"><animate attributeName="opacity" values="1;0.15;1" dur="1.4s" repeatCount="indefinite"/></circle>`
+
+  s += rect(442, 192, 16, 14, C.metal)
+  s += rect(418, 206, 64, 7, '#333b4d', 'rx="3"')
+
+  /* rak buku = bahasa pemrograman */
+  s += rect(656, 96, 188, 88, '#212838', 'rx="3" stroke="#2f3749" stroke-width="2"')
+  const langs = data.languages.length ? data.languages : [{ name: 'JavaScript', color: '#f1e05a' }]
+  const rowA = langs.slice(0, 4)
+  const rowB = langs.slice(4, 8)
+  const drawShelf = (items, baseY, seed) => {
+    let out = ''
+    let x = 664
+    items.forEach((lang, i) => {
+      const w = 11 + ((i + seed) % 3) * 4
+      const h = 22 + ((i * 7 + seed) % 13)
+      out += rect(x, baseY - h, w, h, lang.color)
+      out += rect(x + 2, baseY - h + 4, Math.max(1, w - 4), 2, '#000000', 'opacity="0.25"')
+      x += w + 3
+    })
+    if (items.length) {
+      while (x < 826) {
+        const w = 8 + ((x + seed) % 5)
+        const h = 18 + ((x + seed) % 10)
+        out += rect(x, baseY - h, w, h, '#4a5568')
+        x += w + 3
+      }
+    }
+    return out
+  }
+  s += drawShelf(rowA, 136, 1)
+  s += drawShelf(rowB.length ? rowB : [{ name: '—', color: '#4a5568' }], 176, 3)
+  s += rect(654, 133, 192, 6, '#5a4230', 'rx="1"')
+  s += rect(654, 173, 192, 6, '#5a4230', 'rx="1"')
+
+  /* meja */
+  s += rect(236, 212, 532, 11, C.deskTop)
+  s += rect(236, 223, 532, 5, C.deskFace)
+  s += rect(252, 228, 14, 42, C.deskFace)
+  s += rect(738, 228, 14, 42, C.deskFace)
+
+  /* tanaman */
+  s += `<g>
+    <animateTransform attributeName="transform" type="rotate" values="-2 190 236;2 190 236;-2 190 236" dur="7s" repeatCount="indefinite"/>
+    ${rect(168, 206, 44, 32, '#8a4b32', 'rx="3"')}
+    ${rect(164, 200, 52, 8, '#a05a3c', 'rx="2"')}
+    ${rect(188, 168, 4, 34, '#3f7a4a')}
+    ${rect(166, 150, 22, 10, '#4f9a5c', 'rx="3" transform="rotate(-24 177 155)"')}
+    ${rect(194, 140, 22, 10, '#5aa869', 'rx="3" transform="rotate(22 205 145)"')}
+    ${rect(190, 164, 24, 9, '#3c7e4a', 'rx="3" transform="rotate(-8 202 168)"')}
+  </g>`
+
+  /* mug */
+  s += rect(700, 196, 20, 16, '#c9c3b4', 'rx="2"')
+  s += rect(700, 196, 20, 4, '#e2dccb', 'rx="1"')
+  s += `<circle cx="722" cy="204" r="5" fill="none" stroke="#c9c3b4" stroke-width="2.5"/>`
+
+  /* kucing tidur */
+  s += `<g>
+    ${rect(792, 220, 46, 17, '#d99b4f', 'rx="8"')}
+    ${rect(812, 216, 12, 6, '#b87a35', 'rx="3"')}
+    <circle cx="796" cy="226" r="9" fill="#e8ae63"/>
+    <path d="M788 220 L790 211 L796 218 Z" fill="#e8ae63"/>
+    <path d="M803 219 L806 210 L808 219 Z" fill="#e8ae63"/>
+    <path d="M796 227 q2.5 2 5 0" stroke="#6b4a24" stroke-width="1.4" fill="none" stroke-linecap="round"/>
+    <path d="M838 228 q10 2 6 9" stroke="#d99b4f" stroke-width="5" fill="none" stroke-linecap="round"/>
+    ${rect(806, 232, 9, 3, '#c58a44', 'rx="1.5"')}
+    ${rect(824, 232, 9, 3, '#c58a44', 'rx="1.5"')}
+  </g>`
+  s += `<g fill="#8fa3bb" opacity="0.75">
+    <text x="846" y="214" font-size="11">z</text>
+    <text x="856" y="202" font-size="8">z</text>
+    <animate attributeName="opacity" values="0.8;0.25;0.8" dur="3.2s" repeatCount="indefinite"/>
+  </g>`
+
+  return s
+}
+
+function buildAbout(data, cfg, avatar) {
+  const accent = cfg.accent || C.accent
+  let s = ''
+  s += rect(24, 312, 852, 184, '#0c0f15', 'rx="10" stroke="#232a36" stroke-width="1.5"')
+  s += text(48, 342, '> ABOUT', { size: 13, fill: accent, weight: 700, spacing: 1.6 })
+  s += text(48, 376, data.name, { size: 22, fill: C.text, weight: 700 })
+
+  const bio = wrap(data.bio || '-', 62).slice(0, 2)
+  bio.forEach((line, i) => {
+    s += text(48, 402 + i * 19, line, { size: 12.5, fill: '#93a2b4' })
+  })
+
+  const meta = [`@${data.login}`]
+  if (data.location) meta.push(data.location)
+  if (data.followers) meta.push(`${data.followers} pengikut`)
+  if (data.repos.length) meta.push(`${data.repos.length} repo`)
+  s += text(48, 452, meta.join('  ·  '), { size: 11.5, fill: C.dim })
+
+  /* avatar pixel */
+  s += rect(742, 330, 112, 112, '#e8e4d7', 'rx="4"')
+  s += rect(748, 336, 100, 100, '#141a24')
+  s += renderAvatar(avatar, 748, 336, 100, String(data.name || data.login).charAt(0).toUpperCase())
+  s += rect(742, 330, 112, 112, 'none', 'rx="4" stroke="#b9b5a8" stroke-width="2"')
+
+  /* statistik */
+  const stats = [
+    { label: 'COMMITS (1Y)', value: fmt(data.stats.commits) },
+    { label: 'PULL REQS', value: fmt(data.stats.prs) },
+    { label: 'STARS', value: fmt(data.stats.stars) },
+    { label: 'BEST STREAK', value: fmt(data.stats.streak) },
+  ]
+  stats.forEach((st, i) => {
+    const x = 48 + i * 160
+    s += text(x, 478, String(st.value), {
+      size: 24,
+      fill: i === 3 ? accent : C.text,
+      weight: 700,
+    })
+    s += text(x, 492, st.label, { size: 8.5, fill: C.dim, spacing: 1.2 })
+  })
+
+  return s
+}
+
+function buildPinned(data, cfg) {
+  const accent = cfg.accent || C.accent
+  let list = data.pinned
+  if (!list || !list.length) {
+    if (Array.isArray(cfg.pinned) && cfg.pinned.length) {
+      list = cfg.pinned
+        .map((name) => data.repos.find((r) => r.name.toLowerCase() === String(name).toLowerCase()))
+        .filter(Boolean)
+    } else {
+      list = [...data.repos].sort((a, b) => b.stars - a.stars || String(b.pushed).localeCompare(String(a.pushed)))
+    }
+  }
+  const cards = (list || []).slice(0, 3)
+
+  let s = ''
+  cards.forEach((repo, i) => {
+    const x = 24 + i * 288
+    s += rect(x, 512, 276, 92, '#0c0f15', 'rx="8" stroke="#232a36" stroke-width="1.5"')
+    s += rect(x, 512, 276, 3, i === 0 ? accent : '#2b3444', 'rx="1.5"')
+    s += text(x + 18, 540, '▤', { size: 11, fill: C.dim })
+    s += text(x + 34, 541, truncate(repo.name, 26), { size: 13, fill: C.text, weight: 700 })
+    const desc = wrap(repo.description || 'Tanpa deskripsi.', 40).slice(0, 2)
+    desc.forEach((line, li) => {
+      s += text(x + 18, 562 + li * 14, line, { size: 10, fill: '#8593a5' })
+    })
+    const foot = []
+    if (repo.language) foot.push(repo.language)
+    s += `<circle cx="${x + 22}" cy="${588}" r="4" fill="${
+      LANG_COLORS[repo.language] || '#8b9aab'
+    }"/>`
+    s += text(x + 32, 592, foot.join('') || '—', { size: 9.5, fill: C.muted })
+    s += text(x + 252, 592, `★ ${repo.stars}`, { size: 9.5, fill: C.muted, anchor: 'end' })
+  })
+
+  if (!cards.length) {
+    s += rect(24, 512, 852, 92, '#0c0f15', 'rx="8" stroke="#232a36" stroke-width="1.5"')
+    s += text(450, 562, 'Belum ada repo publik untuk ditampilkan.', {
+      size: 12,
+      fill: C.muted,
+      anchor: 'middle',
+    })
+  }
+  return s
+}
+
+/* ------------------------------------------------------------------ render */
+function render(data, cfg, avatar) {
+  const accent = cfg.accent || C.accent
+  const room = buildRoom(data, cfg)
+  const about = buildAbout(data, cfg, avatar)
+  const pinned = buildPinned(data, cfg)
+
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 628" width="900" height="628" font-family="${FONT}" role="img">
+  <title>${esc(`Kartu profil GitHub ${data.name} (@${data.login})`)}</title>
+  <desc>${esc(
+    `Ruangan pixel-art berisi monitor dengan commit terakhir, rak buku berisi bahasa pemrograman, jendela dengan cuaca di ${cfg.location?.city || 'lokasi kamu'}, dan statistik GitHub.`,
+  )}</desc>
+  <rect width="900" height="628" fill="#080a0f"/>
+  <rect x="0" y="300" width="900" height="328" fill="#0b0e14"/>
+  ${room}
+  <rect x="0" y="298" width="900" height="3" fill="${accent}" opacity="0.35"/>
+  ${about}
+  ${pinned}
+</svg>
+`
+}
+
+/* -------------------------------------------------------------------- main */
+async function main() {
+  const cfg = JSON.parse(await readFile(path.join(ROOT, 'profile.config.json'), 'utf8'))
+  const [data, weather] = await Promise.all([fetchProfile(cfg), fetchWeather(cfg.location)])
+  data.weather = weather
+
+  let avatar = null
+  if (data.avatar) {
+    try {
+      avatar = await pixelAvatar(data.avatar)
+    } catch (err) {
+      console.warn('[warn] avatar dilewati:', err.message)
+    }
+  }
+
+  const svg = render(data, cfg, avatar)
+  const outDir = path.join(ROOT, 'assets')
+  await mkdir(outDir, { recursive: true })
+  await writeFile(path.join(outDir, 'showcase.svg'), svg, 'utf8')
+  console.log(
+    `ok: assets/showcase.svg (${(svg.length / 1024).toFixed(1)} KB) · ` +
+      `${data.commits.length} commit · ${data.languages.length} bahasa · ` +
+      `${data.repos.length} repo · cuaca ${weather.temp ?? '—'}°C`,
+  )
+}
+
+main().catch((err) => {
+  console.error('gagal:', err)
+  process.exitCode = 1
+})

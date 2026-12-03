@@ -1,0 +1,21 @@
+{
+  "username": "lenathea913",
+  "displayName": "Rachellie",
+  "bio": "Membangun proyek kecil, satu commit setiap kali.",
+  "location": {
+    "city": "Jakarta",
+    "latitude": -6.2088,
+    "longitude": 106.8456,
+    "timezone": "Asia/Jakarta"
+  },
+  "pinned": [],
+  "accent": "#7ee787",
+  "fallbackCommits": [
+    "chore: rapikan struktur proyek",
+    "feat: tambah fitur baru",
+    "fix: perbaiki bug kecil",
+    "docs: perbarui README",
+    "refactor: sederhanakan kode",
+    "test: tambah pengujian"
+  ]
+}

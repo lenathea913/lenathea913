@@ -1,0 +1,11 @@
+{
+  "name": "profile-card",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Kartu profil GitHub bergaya pixel-art, dibuat sendiri tanpa layanan berbayar",
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/generate.mjs",
+    "preview": "node scripts/generate.mjs && node scripts/inline-preview.mjs"
+  }
+}
