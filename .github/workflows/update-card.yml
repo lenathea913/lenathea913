@@ -26,7 +26,9 @@ jobs:
       - name: Generate SVG
         run: node scripts/generate.mjs
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # PROFILE_TOKEN (PAT akun sendiri) dipakai kalau ada, supaya kalender
+          # kontribusi dihitung dengan zona waktu pemilik, bukan UTC bot.
+          GITHUB_TOKEN: ${{ secrets.PROFILE_TOKEN || secrets.GITHUB_TOKEN }}
 
       - name: Commit kalau ada perubahan
         run: |

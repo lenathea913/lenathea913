@@ -221,8 +221,10 @@ async function fetchProfile(cfg) {
       }
       if (commits.length >= 8) break
     }
+    // GitHub sekarang mengirim PushEvent tanpa daftar commit (payload.commits
+    // tidak ada lagi), jadi hasil REST hanya dipakai kalau memang dapat isi.
     out.commits = commits
-    out.ok.commits = true
+    out.ok.commits = commits.length > 0
   } catch (err) {
     console.warn('[warn] commit gagal diambil:', err.message)
   }
@@ -247,6 +249,14 @@ async function fetchProfile(cfg) {
           pinnedItems(first: 6, types: [REPOSITORY]) {
             nodes { ... on Repository { name description stargazerCount primaryLanguage { name } } }
           }
+          repositories(first: 12, orderBy: { field: PUSHED_AT, direction: DESC }, privacy: PUBLIC) {
+            nodes {
+              name
+              defaultBranchRef {
+                target { ... on Commit { abbreviatedOid messageHeadline committedDate } }
+              }
+            }
+          }
         }
       }`,
       { login },
@@ -265,9 +275,26 @@ async function fetchProfile(cfg) {
       out.stats.current = s.current
       out.stats.year = cc.contributionCalendar.totalContributions
 
+      // Hanya repo publik: kartu ini publik, jadi nama repo privat jangan muncul.
+      const publicRepos = new Set(out.repos.map((r) => r.name.toLowerCase()))
       out.repoLines = (cc.commitContributionsByRepository || [])
         .filter((item) => item.contributions?.totalCount)
+        .filter((item) => !publicRepos.size || publicRepos.has(String(item.repository.name).toLowerCase()))
         .map((item) => ({ hash: '→', msg: `${item.repository.name} · ${item.contributions.totalCount} commit` }))
+
+      // Monitor menampilkan commit terakhir dari repo yang paling baru di-push.
+      // Repo kartu ini sendiri dilewati supaya tidak menampilkan commit bot.
+      const recent = (data.user.repositories?.nodes || [])
+        .filter((repo) => repo?.name && repo.name.toLowerCase() !== login.toLowerCase())
+        .map((repo) => repo.defaultBranchRef?.target)
+        .filter((c) => c?.committedDate && c?.messageHeadline)
+        .sort((a, b) => b.committedDate.localeCompare(a.committedDate))
+        .slice(0, 8)
+        .map((c) => ({ hash: c.abbreviatedOid || '......', msg: c.messageHeadline }))
+      if (recent.length) {
+        out.commits = recent
+        out.ok.commits = true
+      }
 
       const pinned = (data.user.pinnedItems?.nodes || []).filter(Boolean)
       if (pinned.length) {

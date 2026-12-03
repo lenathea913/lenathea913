@@ -55,9 +55,21 @@ di-commit tidak pernah berisi angka kosong atau heatmap bolong.
 2. Salin semua isi folder ini ke repo tersebut, commit, push.
 3. Buka **Settings → Actions → General → Workflow permissions**, pilih
    **Read and write permissions**, simpan.
-4. Jalankan workflow **Perbarui kartu profil** sekali lewat tab Actions
+4. (Disarankan) Buat token pribadi: **Settings → Developer settings → Personal
+   access tokens (classic) → Generate new token**, centang `read:user`
+   (`repo` juga kalau mau kontribusi privat ikut dihitung). Simpan sebagai
+   secret repo bernama **`PROFILE_TOKEN`**. Workflow memakai
+   `secrets.PROFILE_TOKEN || secrets.GITHUB_TOKEN`.
+
+   Kenapa perlu: `GITHUB_TOKEN` milik `github-actions[bot]`, dan GraphQL
+   `contributionsCollection` menghitung "hari ini" menurut identitas token yang
+   meminta. Dengan token bot (UTC), kartu yang dibuat sebelum 07:00 WIB masih
+   memotret tanggal kemarin sehingga current streak tampak kurang sehari dan
+   total kontribusi tidak bertambah. Dengan `PROFILE_TOKEN`, kalender mengikuti
+   zona waktu kamu (WIB) dan tanggal hari ini langsung ikut dihitung.
+5. Jalankan workflow **Perbarui kartu profil** sekali lewat tab Actions
    (atau tunggu jadwal harian, 03:00 UTC).
-5. Profil GitHub akan menampilkan `README.md` beserta kartunya.
+6. Profil GitHub akan menampilkan `README.md` beserta kartunya.
 
 ## Kustomisasi
 
