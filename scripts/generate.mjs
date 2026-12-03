@@ -45,6 +45,7 @@ function text(x, y, str, opts = {}) {
     spacing = 0,
     opacity = 1,
     transform = '',
+    data = '',
   } = opts
   const attrs = [
     `x="${n(x)}"`,
@@ -57,6 +58,7 @@ function text(x, y, str, opts = {}) {
   if (spacing) attrs.push(`letter-spacing="${spacing}"`)
   if (opacity !== 1) attrs.push(`opacity="${opacity}"`)
   if (transform) attrs.push(`transform="${transform}"`)
+  if (data) attrs.push(`data-${data}="${esc(str)}"`)
   return `<text ${attrs.join(' ')}>${esc(str)}</text>`
 }
 
@@ -166,6 +168,7 @@ async function fetchProfile(cfg) {
     followers: 0,
     repos: [],
     commits: [],
+    repoLines: [],
     stats: { commits: NaN, prs: NaN, stars: 0, streak: NaN, current: NaN },
     languages: [],
     avatar: null,
@@ -228,6 +231,10 @@ async function fetchProfile(cfg) {
           contributionsCollection {
             totalCommitContributions
             totalPullRequestContributions
+            commitContributionsByRepository(maxRepositories: 8) {
+              repository { name }
+              contributions(first: 1) { totalCount }
+            }
             contributionCalendar { weeks { contributionDays { contributionCount } } }
           }
           pinnedItems(first: 6, types: [REPOSITORY]) {
@@ -247,6 +254,10 @@ async function fetchProfile(cfg) {
       const s = streakOf(days)
       out.stats.streak = s.best
       out.stats.current = s.current
+
+      out.repoLines = (cc.commitContributionsByRepository || [])
+        .filter((item) => item.contributions?.totalCount)
+        .map((item) => ({ hash: '→', msg: `${item.repository.name} · ${item.contributions.totalCount} commit` }))
 
       const pinned = (data.user.pinnedItems?.nodes || []).filter(Boolean)
       if (pinned.length) {
@@ -273,8 +284,8 @@ async function fetchProfile(cfg) {
   return out
 }
 
-async function fetchWeather(loc) {
-  const fallback = { temp: null, code: 0, isDay: true }
+async function fetchWeather(loc, previous = {}) {
+  const fallback = { temp: previous.temp ?? null, code: previous.code ?? 0, isDay: previous.isDay ?? true }
   if (!loc || typeof loc.latitude !== 'number' || typeof loc.longitude !== 'number') return fallback
   const url =
     'https://api.open-meteo.com/v1/forecast?latitude=' +
@@ -283,18 +294,31 @@ async function fetchWeather(loc) {
     loc.longitude +
     '&current=temperature_2m,weather_code,is_day&timezone=' +
     encodeURIComponent(loc.timezone || 'auto')
-  try {
-    const json = await getJson(url)
-    const cur = json.current || {}
-    return {
-      temp: Math.round(cur.temperature_2m),
-      code: cur.weather_code ?? 0,
-      isDay: cur.is_day === 1,
+
+  // Runner GitHub kadang gagal sesaat; coba beberapa kali sebelum menyerah.
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const json = await getJson(url)
+      const cur = json.current || {}
+      return {
+        temp: Math.round(cur.temperature_2m),
+        code: cur.weather_code ?? 0,
+        isDay: cur.is_day === 1,
+      }
+    } catch (err) {
+      const detail = err.cause?.code || err.cause?.message || ''
+      console.warn(`[warn] cuaca gagal (${attempt}/3):`, err.message, detail)
+      if (attempt < 3) await new Promise((r) => setTimeout(r, 1500 * attempt))
     }
-  } catch (err) {
-    console.warn('[warn] cuaca gagal diambil:', err.message)
-    return fallback
   }
+  console.warn('[warn] memakai suhu terakhir dari kartu sebelumnya:', fallback.temp)
+  return fallback
+}
+
+// Suhu terakhir disimpan di SVG supaya jendela tidak kosong saat jaringan bermasalah.
+function lastWeatherFromSvg(svg) {
+  const temp = /suhu>(-?\d+)°C</.exec(svg || '')
+  return { temp: temp ? Number(temp[1]) : null }
 }
 
 /* -------------------------------------------------------------- avatar art */
@@ -492,7 +516,7 @@ function buildRoom(data, cfg) {
   s += rect(58, 102, 144, 4, C.metalLight)
   s += rect(46, 166, 168, 8, '#4a5a78', 'rx="2"')
   if (data.weather.temp !== null) {
-    s += text(66, 148, `${data.weather.temp}°C`, { size: 12, fill: '#dceaf6', weight: 700 })
+    s += text(66, 148, `${data.weather.temp}°C`, { size: 12, fill: '#dceaf6', weight: 700, data: 'suhu' })
     s += text(66, 159, String(cfg.location?.city || '').toUpperCase(), { size: 7, fill: '#a9c4dc', spacing: 1 })
   }
 
@@ -514,7 +538,13 @@ function buildRoom(data, cfg) {
   s += `<circle cx="338" cy="96" r="2.5" fill="${accent}"/>`
   s += rect(346, 92, 70, 7, '#14301f', 'rx="2"')
 
-  const commits = (data.commits.length ? data.commits : (cfg.fallbackCommits || []).map((m) => ({ hash: '0000000', msg: m }))).slice(0, VISIBLE_LINES)
+  const commits = (
+    data.commits.length
+      ? data.commits
+      : data.repoLines?.length
+        ? data.repoLines
+        : (cfg.fallbackCommits || []).map((m) => ({ hash: '...', msg: m }))
+  ).slice(0, VISIBLE_LINES)
   const lineTwo = (entry, y) =>
     text(332, y, entry.hash, { size: 9, fill: '#3c5c4c' }) +
     text(386, y, truncate(entry.msg, 34), { size: 9, fill: '#8fa2b5' })
@@ -730,7 +760,11 @@ function render(data, cfg, avatar) {
 /* -------------------------------------------------------------------- main */
 async function main() {
   const cfg = JSON.parse(await readFile(path.join(ROOT, 'profile.config.json'), 'utf8'))
-  const [data, weather] = await Promise.all([fetchProfile(cfg), fetchWeather(cfg.location)])
+  const previousSvg = await readFile(path.join(ROOT, 'assets', 'showcase.svg'), 'utf8').catch(() => '')
+  const [data, weather] = await Promise.all([
+    fetchProfile(cfg),
+    fetchWeather(cfg.location, lastWeatherFromSvg(previousSvg)),
+  ])
   data.weather = weather
 
   let avatar = null
