@@ -35,6 +35,20 @@ kontribusi, streak, dan pinned repo yang kosong. Untuk data lengkap:
 GITHUB_TOKEN=ghp_xxx npm run build
 ```
 
+## Cadangan data (`assets/data.json`)
+
+Setiap build yang punya token menyimpan potongan data terakhir yang berhasil
+diambil ke `assets/data.json`, dan file itu ikut di-commit oleh workflow. Kalau
+run berikutnya gagal mengambil sebagian data (GraphQL kena rate limit, Open-Meteo
+timeout, jaringan putus), bagian yang gagal diisi dari file ini, jadi kartu yang
+di-commit tidak pernah berisi angka kosong atau heatmap bolong.
+
+- urutan cadangan cuaca: Open-Meteo → `data.json` → suhu yang tertulis di SVG lama
+- urutan cadangan avatar: unduh ulang → pixel avatar di `data.json`
+- panel ABOUT menampilkan kapan datanya diambil, misal `data per 4 Des 2026 01:46 WIB`;
+  kalau sebagian berasal dari cache, labelnya diberi `· cache`
+- build lokal tanpa token hanya **membaca** cache, tidak menulisnya, supaya isi repo tidak berubah
+
 ## Pasang ke GitHub
 
 1. Buat repo publik bernama **persis** `lenathea913` (samakan dengan username).

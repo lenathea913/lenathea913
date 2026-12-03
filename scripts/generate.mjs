@@ -171,8 +171,8 @@ async function fetchProfile(cfg) {
     repoLines: [],
     calendar: [],
     stats: { commits: NaN, prs: NaN, stars: 0, streak: NaN, current: NaN, year: NaN },
-    languages: [],
     avatar: null,
+    ok: { profile: false, repos: false, commits: false, graphql: false },
   }
 
   // REST: profil + repo (maks 2 halaman)
@@ -183,6 +183,7 @@ async function fetchProfile(cfg) {
     out.location = cfg.location?.city || user.location || ''
     out.followers = user.followers ?? 0
     out.avatar = `${user.avatar_url}${user.avatar_url.includes('?') ? '&' : '?'}s=128`
+    out.ok.profile = true
   } catch (err) {
     console.warn('[warn] profil gagal diambil:', err.message)
   }
@@ -201,6 +202,7 @@ async function fetchProfile(cfg) {
       pushed: r.pushed_at,
     }))
     out.stats.stars = out.repos.reduce((a, r) => a + r.stars, 0)
+    out.ok.repos = true
   } catch (err) {
     console.warn('[warn] repo gagal diambil:', err.message)
   }
@@ -220,6 +222,7 @@ async function fetchProfile(cfg) {
       if (commits.length >= 8) break
     }
     out.commits = commits
+    out.ok.commits = true
   } catch (err) {
     console.warn('[warn] commit gagal diambil:', err.message)
   }
@@ -250,6 +253,7 @@ async function fetchProfile(cfg) {
     )
     if (data?.user) {
       const cc = data.user.contributionsCollection
+      out.ok.graphql = true
       out.stats.commits = cc.totalCommitContributions
       out.stats.prs = cc.totalPullRequestContributions
       out.calendar = cc.contributionCalendar.weeks.map((w) =>
@@ -279,20 +283,22 @@ async function fetchProfile(cfg) {
     console.warn('[warn] GraphQL gagal (butuh GITHUB_TOKEN):', err.message)
   }
 
-  // Buku di rak = bahasa pemrograman yang paling sering dipakai
-  const counts = new Map()
-  for (const r of out.repos) if (r.language) counts.set(r.language, (counts.get(r.language) || 0) + 1)
-  out.languages = [...counts.entries()]
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 6)
-    .map(([name, count]) => ({ name, count, color: LANG_COLORS[name] || '#8b9aab' }))
-
   return out
 }
 
-async function fetchWeather(loc, previous = {}) {
-  const fallback = { temp: previous.temp ?? null, code: previous.code ?? 0, isDay: previous.isDay ?? true }
-  if (!loc || typeof loc.latitude !== 'number' || typeof loc.longitude !== 'number') return fallback
+// Buku di rak = bahasa pemrograman yang paling sering dipakai
+function languagesOf(repos) {
+  const counts = new Map()
+  for (const r of repos) if (r.language) counts.set(r.language, (counts.get(r.language) || 0) + 1)
+  return [...counts.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 6)
+    .map(([name, count]) => ({ name, count, color: LANG_COLORS[name] || '#8b9aab' }))
+}
+
+// null = gagal, biar pemanggil yang memilih cadangan (cache / SVG lama).
+async function fetchWeather(loc) {
+  if (!loc || typeof loc.latitude !== 'number' || typeof loc.longitude !== 'number') return null
   const url =
     'https://api.open-meteo.com/v1/forecast?latitude=' +
     loc.latitude +
@@ -317,14 +323,168 @@ async function fetchWeather(loc, previous = {}) {
       if (attempt < 3) await new Promise((r) => setTimeout(r, 1500 * attempt))
     }
   }
-  console.warn('[warn] memakai suhu terakhir dari kartu sebelumnya:', fallback.temp)
-  return fallback
+  return null
 }
 
 // Suhu terakhir disimpan di SVG supaya jendela tidak kosong saat jaringan bermasalah.
 function lastWeatherFromSvg(svg) {
   const temp = /suhu>(-?\d+)°C</.exec(svg || '')
   return { temp: temp ? Number(temp[1]) : null }
+}
+
+/* ------------------------------------------------------------------ cache */
+// assets/data.json menyimpan potongan data terakhir yang berhasil diambil, jadi
+// kalau GraphQL/Open-Meteo gagal, kartu tetap utuh (data lama) bukan kosong.
+const CACHE_FILE = path.join(ROOT, 'assets', 'data.json')
+
+async function readCache() {
+  try {
+    const cache = JSON.parse(await readFile(CACHE_FILE, 'utf8'))
+    if (cache?.version !== 1 || typeof cache.sections !== 'object') throw new Error('format tidak dikenal')
+    return cache
+  } catch (err) {
+    if (err.code !== 'ENOENT') console.warn('[warn] cache data.json dilewati:', err.message)
+    return null
+  }
+}
+
+/** Isi bagian yang gagal diambil dengan isi cache, lalu catat kapan datanya diambil. */
+function applyCache(data, cache, nowIso) {
+  const sections = cache?.sections || {}
+  const usedAt = []
+  let fromCache = false
+
+  const takeCache = (key) => {
+    const saved = sections[key]
+    if (!saved?.data) return null
+    fromCache = true
+    usedAt.push(saved.at || nowIso)
+    return saved.data
+  }
+
+  if (data.ok.profile) usedAt.push(nowIso)
+  else {
+    const p = takeCache('profile')
+    if (p) {
+      data.name = p.name || data.name
+      data.bio = p.bio || data.bio
+      data.location = p.location || data.location
+      data.followers = p.followers ?? data.followers
+      data.avatar = p.avatar || data.avatar
+      console.log('[info] profil dari cache')
+    } else usedAt.push(nowIso)
+  }
+
+  if (data.ok.repos) usedAt.push(nowIso)
+  else {
+    const r = takeCache('repos')
+    if (r) {
+      data.repos = Array.isArray(r.repos) ? r.repos : []
+      data.stats.stars = r.stars ?? 0
+      console.log('[info] repo dari cache')
+    } else usedAt.push(nowIso)
+  }
+
+  if (data.ok.commits) usedAt.push(nowIso)
+  else {
+    const c = takeCache('commits')
+    if (Array.isArray(c) && c.length) {
+      data.commits = c
+      console.log('[info] commit dari cache')
+    } else usedAt.push(nowIso)
+  }
+
+  if (data.ok.graphql) usedAt.push(nowIso)
+  else {
+    const g = takeCache('graphql')
+    if (g) {
+      const st = g.stats || {}
+      data.stats.commits = st.commits ?? NaN
+      data.stats.prs = st.prs ?? NaN
+      data.stats.streak = st.streak ?? NaN
+      data.stats.current = st.current ?? NaN
+      data.stats.year = st.year ?? NaN
+      data.calendar = Array.isArray(g.calendar) ? g.calendar : []
+      data.repoLines = Array.isArray(g.repoLines) ? g.repoLines : []
+      if (g.pinned?.length) data.pinned = g.pinned
+      console.log('[info] kontribusi & pinned dari cache')
+    } else usedAt.push(nowIso)
+  }
+
+  // ISO-8601 bisa diurutkan sebagai string; ambil yang paling lama = umur data tertua.
+  data.capturedAt = usedAt.sort()[0] || nowIso
+  data.fromCache = fromCache
+  return data
+}
+
+/** Cache baru: bagian yang sukses diperbarui, bagian yang gagal memakai stempel lama. */
+function cacheSnapshot(data, cache, nowIso, avatar, weatherFresh) {
+  const sections = { ...(cache?.sections || {}) }
+  if (data.ok.profile) {
+    sections.profile = {
+      at: nowIso,
+      data: {
+        name: data.name,
+        bio: data.bio,
+        location: data.location,
+        followers: data.followers,
+        avatar: data.avatar,
+      },
+    }
+  }
+  if (data.ok.repos) sections.repos = { at: nowIso, data: { repos: data.repos, stars: data.stats.stars } }
+  if (data.ok.commits) sections.commits = { at: nowIso, data: data.commits }
+  if (data.ok.graphql) {
+    sections.graphql = {
+      at: nowIso,
+      data: {
+        stats: {
+          commits: data.stats.commits,
+          prs: data.stats.prs,
+          streak: data.stats.streak,
+          current: data.stats.current,
+          year: data.stats.year,
+        },
+        calendar: data.calendar,
+        repoLines: data.repoLines,
+        pinned: data.pinned,
+      },
+    }
+  }
+  if (weatherFresh) sections.weather = { at: nowIso, data: weatherFresh }
+  if (avatar) sections.avatar = { at: nowIso, data: avatar }
+  return { version: 1, updatedAt: nowIso, sections }
+}
+
+/* -------------------------------------------------------------- label waktu */
+const BULAN = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des']
+
+function tzShort(zone) {
+  if (zone === 'Asia/Jakarta') return 'WIB'
+  return String(zone || 'UTC').split('/').pop().replace(/_/g, ' ')
+}
+
+/** "data per 3 Des 2026 01:25 WIB" dari ISO, memakai zona lokasi di config. */
+function stampLabel(iso, zone) {
+  if (!iso) return ''
+  const at = new Date(iso)
+  if (Number.isNaN(at.getTime())) return ''
+  try {
+    const fmtParts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: zone || 'Asia/Jakarta',
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    }).formatToParts(at)
+    const p = Object.fromEntries(fmtParts.map((x) => [x.type, x.value]))
+    const bulan = BULAN[Number(p.month) - 1] || p.month
+    return `data per ${Number(p.day)} ${bulan} ${p.year} ${p.hour}:${p.minute} ${tzShort(zone)}`
+  } catch {
+    return `data per ${at.toISOString().slice(0, 16).replace('T', ' ')} UTC`
+  }
 }
 
 /* -------------------------------------------------------------- avatar art */
@@ -711,6 +871,16 @@ function buildAbout(data, cfg, avatar) {
     s += text(x, 492, st.label, { size: 8.5, fill: C.dim, spacing: 1.2 })
   })
 
+  /* kapan datanya diambil; "cache" kalau sebagian berasal dari assets/data.json */
+  const stamp = stampLabel(data.capturedAt, cfg.location?.timezone)
+  if (stamp) {
+    s += text(852, 486, data.fromCache ? `${stamp} · cache` : stamp, {
+      size: 9.5,
+      fill: data.fromCache ? '#b08a3c' : C.dim,
+      anchor: 'end',
+    })
+  }
+
   return s
 }
 
@@ -898,11 +1068,31 @@ function render(data, cfg, avatar) {
 async function main() {
   const cfg = JSON.parse(await readFile(path.join(ROOT, 'profile.config.json'), 'utf8'))
   const previousSvg = await readFile(path.join(ROOT, 'assets', 'showcase.svg'), 'utf8').catch(() => '')
-  const [data, weather] = await Promise.all([
-    fetchProfile(cfg),
-    fetchWeather(cfg.location, lastWeatherFromSvg(previousSvg)),
-  ])
-  data.weather = weather
+  const cache = await readCache()
+  const nowIso = new Date().toISOString()
+
+  const [data, weatherFresh] = await Promise.all([fetchProfile(cfg), fetchWeather(cfg.location)])
+
+  // Cuaca: hasil run ini -> cache -> suhu yang tersimpan di SVG lama.
+  let weather = weatherFresh
+  if (!weather) {
+    const saved = cache?.sections?.weather
+    if (saved?.data) {
+      weather = saved.data
+      console.log('[info] cuaca dari cache', saved.at || '')
+    } else {
+      weather = { temp: lastWeatherFromSvg(previousSvg).temp, code: 0, isDay: true }
+    }
+  }
+
+  // Bagian yang gagal diambil dilengkapi dari cache, supaya kartu tidak bolong.
+  applyCache(data, cache, nowIso)
+  data.languages = languagesOf(data.repos)
+  data.weather = {
+    temp: weather?.temp ?? null,
+    code: weather?.code ?? 0,
+    isDay: weather?.isDay !== false,
+  }
 
   let avatar = null
   if (data.avatar) {
@@ -911,6 +1101,10 @@ async function main() {
     } catch (err) {
       console.warn('[warn] avatar dilewati:', err.message)
     }
+  }
+  if (!avatar && cache?.sections?.avatar?.data) {
+    avatar = cache.sections.avatar.data
+    console.log('[info] avatar dari cache')
   }
 
   const svg = render(data, cfg, avatar)
@@ -921,10 +1115,20 @@ async function main() {
   // jangan menimpa SVG yang sudah ter-commit dan sedang tampil di profil.
   const fileName = TOKEN ? 'showcase.svg' : 'showcase.local.svg'
   await writeFile(path.join(outDir, fileName), svg, 'utf8')
+
+  // Cache hanya ditulis saat ada token (jalur CI), supaya build lokal tidak
+  // mengubah data yang sudah di-commit.
+  if (TOKEN) {
+    const snapshot = cacheSnapshot(data, cache, nowIso, avatar, weatherFresh)
+    await writeFile(CACHE_FILE, JSON.stringify(snapshot, null, 2) + '\n', 'utf8')
+  }
+
+  const stamp = stampLabel(data.capturedAt, cfg.location?.timezone)
   console.log(
     `ok: assets/${fileName} (${(svg.length / 1024).toFixed(1)} KB) · ` +
       `${data.commits.length} commit · ${data.languages.length} bahasa · ` +
-      `${data.repos.length} repo · cuaca ${weather.temp ?? '—'}°C`,
+      `${data.repos.length} repo · cuaca ${data.weather.temp ?? '—'}°C · ` +
+      `${stamp}${data.fromCache ? ' (sebagian cache)' : ''}`,
   )
   if (!TOKEN) {
     console.log('info: tanpa GITHUB_TOKEN, assets/showcase.svg tidak diubah (pakai showcase.local.svg).')
