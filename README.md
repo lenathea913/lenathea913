@@ -5,7 +5,7 @@
 </div>
 
 <p align="center">
-  <sub>Kartu ini dibuat sendiri (bukan layanan berbayar) dan diperbarui otomatis oleh GitHub Actions — jendela menampilkan cuaca terkini, layar monitor menampilkan commit terakhir, rak buku berisi satu buku untuk setiap bahasa yang dipakai.</sub>
+  <sub>Kartu ini dibuat sendiri (bukan layanan berbayar) dan diperbarui otomatis oleh GitHub Actions — jendela menampilkan cuaca terkini, layar monitor menampilkan commit terakhir, rak buku berisi satu buku untuk setiap bahasa yang dipakai, dan grafik di bawahnya merangkum proyek serta kontribusi setahun terakhir.</sub>
 </p>
 
 ---

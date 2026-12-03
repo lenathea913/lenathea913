@@ -169,7 +169,8 @@ async function fetchProfile(cfg) {
     repos: [],
     commits: [],
     repoLines: [],
-    stats: { commits: NaN, prs: NaN, stars: 0, streak: NaN, current: NaN },
+    calendar: [],
+    stats: { commits: NaN, prs: NaN, stars: 0, streak: NaN, current: NaN, year: NaN },
     languages: [],
     avatar: null,
   }
@@ -235,7 +236,10 @@ async function fetchProfile(cfg) {
               repository { name }
               contributions(first: 1) { totalCount }
             }
-            contributionCalendar { weeks { contributionDays { contributionCount } } }
+            contributionCalendar {
+              totalContributions
+              weeks { contributionDays { date contributionCount } }
+            }
           }
           pinnedItems(first: 6, types: [REPOSITORY]) {
             nodes { ... on Repository { name description stargazerCount primaryLanguage { name } } }
@@ -248,12 +252,14 @@ async function fetchProfile(cfg) {
       const cc = data.user.contributionsCollection
       out.stats.commits = cc.totalCommitContributions
       out.stats.prs = cc.totalPullRequestContributions
-      const days = cc.contributionCalendar.weeks.flatMap((w) =>
-        w.contributionDays.map((d) => ({ count: d.contributionCount })),
+      out.calendar = cc.contributionCalendar.weeks.map((w) =>
+        w.contributionDays.map((d) => ({ date: d.date, count: d.contributionCount })),
       )
+      const days = out.calendar.flat()
       const s = streakOf(days)
       out.stats.streak = s.best
       out.stats.current = s.current
+      out.stats.year = cc.contributionCalendar.totalContributions
 
       out.repoLines = (cc.commitContributionsByRepository || [])
         .filter((item) => item.contributions?.totalCount)
@@ -572,6 +578,25 @@ function buildRoom(data, cfg) {
   s += rect(442, 192, 16, 14, C.metal)
   s += rect(418, 206, 64, 7, '#333b4d', 'rx="3"')
 
+  /* jam dinding, jarumnya berputar sendiri */
+  const now = new Date()
+  const minuteAngle = now.getMinutes() * 6
+  const hourAngle = (now.getHours() % 12) * 30 + now.getMinutes() * 0.5
+  s += `<g>
+    <circle cx="700" cy="46" r="24" fill="#f0ece0" stroke="#b9b5a8" stroke-width="2"/>
+    <circle cx="700" cy="46" r="2.5" fill="#2a2a26"/>
+    <line x1="700" y1="46" x2="700" y2="30" stroke="#2a2a26" stroke-width="3" stroke-linecap="round">
+      <animateTransform attributeName="transform" type="rotate" from="${hourAngle} 700 46" to="${
+        hourAngle + 360
+      } 700 46" dur="43200s" repeatCount="indefinite"/>
+    </line>
+    <line x1="700" y1="46" x2="700" y2="25" stroke="#2a2a26" stroke-width="1.6" stroke-linecap="round">
+      <animateTransform attributeName="transform" type="rotate" from="${minuteAngle} 700 46" to="${
+        minuteAngle + 360
+      } 700 46" dur="3600s" repeatCount="indefinite"/>
+    </line>
+  </g>`
+
   /* rak buku = bahasa pemrograman */
   s += rect(656, 96, 188, 88, '#212838', 'rx="3" stroke="#2f3749" stroke-width="2"')
   const langs = data.languages.length ? data.languages : [{ name: 'JavaScript', color: '#f1e05a' }]
@@ -689,70 +714,182 @@ function buildAbout(data, cfg, avatar) {
   return s
 }
 
-function buildPinned(data, cfg) {
-  const accent = cfg.accent || C.accent
-  let list = data.pinned
-  if (!list || !list.length) {
-    if (Array.isArray(cfg.pinned) && cfg.pinned.length) {
-      list = cfg.pinned
-        .map((name) => data.repos.find((r) => r.name.toLowerCase() === String(name).toLowerCase()))
-        .filter(Boolean)
-    } else {
-      list = [...data.repos].sort((a, b) => b.stars - a.stars || String(b.pushed).localeCompare(String(a.pushed)))
+function sectionHeader(x, y, label, width, accent) {
+  const lineStart = x + (label.length + 3) * 8.6
+  return (
+    text(x, y, `> ${label}`, { size: 14, fill: accent, weight: 700, spacing: 1.5 }) +
+    `<line x1="${n(lineStart)}" y1="${n(y - 4)}" x2="${x + width}" y2="${n(
+      y - 4,
+    )}" stroke="#2b3444" stroke-width="1.2" stroke-dasharray="3 5"/>`
+  )
+}
+
+/** Identicon pixel simetris, warnanya konsisten untuk nama repo yang sama. */
+function identicon(seed, x, y, size) {
+  const grid = 5
+  const cell = size / grid
+  let h = 2166136261
+  for (const ch of String(seed)) {
+    h ^= ch.charCodeAt(0)
+    h = Math.imul(h, 16777619) >>> 0
+  }
+  const colors = ['#f2d16b', '#e2b94a', '#c99a2e']
+  let out = rect(x, y, size, size, '#141a24', 'rx="2"')
+  for (let gy = 0; gy < grid; gy++) {
+    for (let gx = 0; gx < 3; gx++) {
+      if (((h >>> ((gy * 3 + gx) % 31)) & 1) === 0) continue
+      const color = colors[(h >>> ((gy + gx * 2) % 13)) % colors.length]
+      out += rect(x + gx * cell, y + gy * cell, cell, cell, color)
+      out += rect(x + (grid - 1 - gx) * cell, y + gy * cell, cell, cell, color)
     }
   }
-  const cards = (list || []).slice(0, 3)
+  return out
+}
 
-  let s = ''
-  cards.forEach((repo, i) => {
-    const x = 24 + i * 288
-    s += rect(x, 512, 276, 92, '#0c0f15', 'rx="8" stroke="#232a36" stroke-width="1.5"')
-    s += rect(x, 512, 276, 3, i === 0 ? accent : '#2b3444', 'rx="1.5"')
-    s += text(x + 18, 540, '▤', { size: 11, fill: C.dim })
-    s += text(x + 34, 541, truncate(repo.name, 26), { size: 13, fill: C.text, weight: 700 })
-    const desc = wrap(repo.description || 'Tanpa deskripsi.', 40).slice(0, 2)
-    desc.forEach((line, li) => {
-      s += text(x + 18, 562 + li * 14, line, { size: 10, fill: '#8593a5' })
-    })
-    const foot = []
-    if (repo.language) foot.push(repo.language)
-    s += `<circle cx="${x + 22}" cy="${588}" r="4" fill="${
-      LANG_COLORS[repo.language] || '#8b9aab'
-    }"/>`
-    s += text(x + 32, 592, foot.join('') || '—', { size: 9.5, fill: C.muted })
-    s += text(x + 252, 592, `★ ${repo.stars}`, { size: 9.5, fill: C.muted, anchor: 'end' })
-  })
+function projectList(data, cfg) {
+  if (data.pinned?.length) return data.pinned.slice(0, 4)
+  if (Array.isArray(cfg.pinned) && cfg.pinned.length) {
+    const picked = cfg.pinned
+      .map((name) => data.repos.find((r) => r.name.toLowerCase() === String(name).toLowerCase()))
+      .filter(Boolean)
+    if (picked.length) return picked.slice(0, 4)
+  }
+  return [...data.repos]
+    .sort((a, b) => b.stars - a.stars || String(b.pushed).localeCompare(String(a.pushed)))
+    .slice(0, 4)
+}
+
+function buildProjects(data, cfg, top) {
+  const accent = cfg.accent || C.accent
+  const cards = projectList(data, cfg)
+  let s = sectionHeader(24, top - 14, 'PROJECTS', 852, accent)
 
   if (!cards.length) {
-    s += rect(24, 512, 852, 92, '#0c0f15', 'rx="8" stroke="#232a36" stroke-width="1.5"')
-    s += text(450, 562, 'Belum ada repo publik untuk ditampilkan.', {
+    s += rect(24, top, 852, 100, '#0c0f15', 'rx="8" stroke="#232a36" stroke-width="1.5"')
+    s += text(450, top + 56, 'Belum ada repo publik untuk ditampilkan.', {
       size: 12,
       fill: C.muted,
       anchor: 'middle',
     })
+    return { svg: s, height: 100 }
   }
-  return s
+
+  const W = 420
+  const H = 100
+  const GAP = 12
+  cards.forEach((repo, i) => {
+    const x = 24 + (i % 2) * (W + GAP)
+    const y = top + Math.floor(i / 2) * (H + GAP)
+
+    s += rect(x, y, W, H, '#0c0f15', 'rx="8" stroke="#232a36" stroke-width="1.5"')
+    s += identicon(repo.name, x + 16, y + 20, 60)
+    s += text(x + 90, y + 34, truncate(repo.name, 30), { size: 13, fill: C.text, weight: 700 })
+
+    const desc = wrap(repo.description || 'Tanpa deskripsi.', 48).slice(0, 2)
+    desc.forEach((line, li) => {
+      s += text(x + 90, y + 54 + li * 15, line, { size: 10, fill: '#8593a5' })
+    })
+
+    s += text(x + 90, y + 90, `★ ${repo.stars}`, { size: 9.5, fill: C.muted })
+    if (repo.language) {
+      s += `<circle cx="${x + 146}" cy="${y + 87}" r="4" fill="${
+        LANG_COLORS[repo.language] || '#8b9aab'
+      }"/>`
+      s += text(x + 156, y + 90, truncate(repo.language, 16), { size: 9.5, fill: C.muted })
+    }
+
+    s += rect(x + W - 78, y + 79, 60, 16, '#161d29', 'rx="8"')
+    s += text(x + W - 48, y + 90, 'Public', { size: 8.5, fill: C.dim, anchor: 'middle' })
+  })
+
+  return { svg: s, height: Math.ceil(cards.length / 2) * (H + GAP) - GAP }
 }
+
+function buildActivity(data, cfg, top) {
+  const accent = cfg.accent || C.accent
+  const weeks = (data.calendar || []).slice(-53)
+  const panelH = 150
+  let s = sectionHeader(24, top - 14, 'ACTIVITY', 852, accent)
+  s += rect(24, top, 852, panelH, '#0c0f15', 'rx="10" stroke="#232a36" stroke-width="1.5"')
+
+  const pitch = 11
+  const cell = 8
+  const x0 = 44
+  const y0 = top + 24
+  const color = (count) =>
+    count === 0
+      ? '#161d29'
+      : count <= 2
+        ? '#0e4429'
+        : count <= 5
+          ? '#006d32'
+          : count <= 9
+            ? '#26a641'
+            : '#39d353'
+
+  if (weeks.length) {
+    weeks.forEach((days, w) => {
+      days.forEach((day, d) => {
+        s += rect(x0 + w * pitch, y0 + d * pitch, cell, cell, color(day.count), 'rx="1.5"')
+      })
+    })
+  } else {
+    // tanpa token: tetap tampilkan kerangka grafik supaya tata letak utuh
+    for (let w = 0; w < 53; w++) {
+      for (let d = 0; d < 7; d++) {
+        s += rect(x0 + w * pitch, y0 + d * pitch, cell, cell, '#161d29', 'rx="1.5"')
+      }
+    }
+  }
+
+  s += text(x0, top + 118, 'Kontribusi setahun terakhir', { size: 9, fill: C.dim })
+
+  const dayWord = (v) => (v === 1 ? 'day' : 'days')
+  const stats = [
+    { label: 'CURRENT STREAK', value: data.stats.current, suffix: dayWord(data.stats.current) },
+    { label: 'BEST STREAK', value: data.stats.streak, suffix: dayWord(data.stats.streak) },
+    { label: 'THIS YEAR', value: data.stats.year, suffix: '' },
+  ]
+  const sx = x0 + 53 * pitch + 26
+  stats.forEach((st, i) => {
+    const y = top + 36 + i * 36
+    const shown = fmt(st.value)
+    s += text(sx, y, shown === '—' ? '—' : `${shown}${st.suffix ? ' ' + st.suffix : ''}`, {
+      size: 18,
+      fill: i === 1 ? accent : C.text,
+      weight: 700,
+    })
+    s += text(sx, y + 14, st.label, { size: 8.5, fill: C.dim, spacing: 1.2 })
+  })
+
+  return { svg: s, height: panelH }
+}
+
 
 /* ------------------------------------------------------------------ render */
 function render(data, cfg, avatar) {
   const accent = cfg.accent || C.accent
   const room = buildRoom(data, cfg)
   const about = buildAbout(data, cfg, avatar)
-  const pinned = buildPinned(data, cfg)
+
+  const projects = buildProjects(data, cfg, 538)
+  const activityTop = 538 + projects.height + 44
+  const activity = buildActivity(data, cfg, activityTop)
+  const height = activityTop + activity.height + 24
 
   return `<?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 628" width="900" height="628" font-family="${FONT}" role="img">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 ${height}" width="900" height="${height}" font-family="${FONT}" role="img">
   <title>${esc(`Kartu profil GitHub ${data.name} (@${data.login})`)}</title>
   <desc>${esc(
-    `Ruangan pixel-art berisi monitor dengan commit terakhir, rak buku berisi bahasa pemrograman, jendela dengan cuaca di ${cfg.location?.city || 'lokasi kamu'}, dan statistik GitHub.`,
+    `Ruangan pixel-art berisi monitor dengan commit terakhir, rak buku berisi bahasa pemrograman, jendela dengan cuaca di ${cfg.location?.city || 'lokasi kamu'}, kartu proyek, dan grafik kontribusi setahun terakhir.`,
   )}</desc>
-  <rect width="900" height="628" fill="#080a0f"/>
-  <rect x="0" y="300" width="900" height="328" fill="#0b0e14"/>
+  <rect width="900" height="${height}" fill="#080a0f"/>
+  <rect x="0" y="300" width="900" height="${height - 300}" fill="#0b0e14"/>
   ${room}
   <rect x="0" y="298" width="900" height="3" fill="${accent}" opacity="0.35"/>
   ${about}
-  ${pinned}
+  ${projects.svg}
+  ${activity.svg}
 </svg>
 `
 }

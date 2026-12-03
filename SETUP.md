@@ -13,7 +13,11 @@ Isi kartu:
 - rak buku: satu buku per bahasa pemrograman, warnanya mengikuti bahasanya
 - panel ABOUT: bio, lokasi, pengikut, jumlah repo, avatar jadi pixel-art
 - statistik: commit setahun terakhir, pull request, total bintang, streak terlama
-- tiga kartu repo (pinned kalau token tersedia, kalau tidak repo teratas)
+- grid PROJECTS 2×2 dengan identicon pixel, bintang, dan bahasa tiap repo
+  (pinned kalau token tersedia, kalau tidak repo teratas)
+- panel ACTIVITY: heatmap kontribusi 53 minggu, current streak, best streak,
+  dan total kontribusi tahun ini
+- jam dinding di atas rak yang jarumnya berputar sendiri
 
 ## Pakai
 
