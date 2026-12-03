@@ -1,34 +1,34 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-03T18:46:42.880Z",
+  "updatedAt": "2026-12-03T18:49:43.435Z",
   "sections": {
     "profile": {
-      "at": "2026-12-03T18:46:42.880Z",
+      "at": "2026-12-03T18:49:43.435Z",
       "data": {
         "name": "Rachellie",
-        "bio": "Membangun proyek kecil, satu commit setiap kali.",
-        "location": "Jakarta",
+        "bio": "You can't go forward while looking backward.",
+        "location": "Sydney",
         "followers": 2,
         "avatar": "https://avatars.githubusercontent.com/u/204005105?v=4&s=128"
       }
     },
     "repos": {
-      "at": "2026-12-03T18:46:42.880Z",
+      "at": "2026-12-03T18:49:43.435Z",
       "data": {
         "repos": [
+          {
+            "name": "lenathea913",
+            "description": "",
+            "stars": 0,
+            "language": "JavaScript",
+            "pushed": "2026-12-03T18:49:33Z"
+          },
           {
             "name": "stay-quiet",
             "description": "Alat Windows (Python + batch) untuk membuat 1-10 commit otomatis ke aktivitas.txt, lalu push sekali ke GitHub — tanpa kredensial di repo, lengkap dengan dry-run dan jeda antar-commit.",
             "stars": 0,
             "language": "Python",
             "pushed": "2026-12-03T18:35:42Z"
-          },
-          {
-            "name": "lenathea913",
-            "description": "",
-            "stars": 0,
-            "language": "JavaScript",
-            "pushed": "2026-12-03T18:33:53Z"
           },
           {
             "name": "aegisTrade",
@@ -182,18 +182,18 @@
       }
     },
     "commits": {
-      "at": "2026-12-03T18:46:42.880Z",
+      "at": "2026-12-03T18:49:43.435Z",
       "data": []
     },
     "graphql": {
-      "at": "2026-12-03T18:46:42.880Z",
+      "at": "2026-12-03T18:49:43.435Z",
       "data": {
         "stats": {
-          "commits": 606,
+          "commits": 576,
           "prs": 1,
-          "streak": 34,
-          "current": 3,
-          "year": 630
+          "streak": 37,
+          "current": 2,
+          "year": 600
         },
         "calendar": [
           [
@@ -1617,11 +1617,11 @@
             },
             {
               "date": "2026-10-27",
-              "count": 0
+              "count": 1
             },
             {
               "date": "2026-10-28",
-              "count": 6
+              "count": 5
             },
             {
               "date": "2026-10-29",
@@ -1699,11 +1699,11 @@
           [
             {
               "date": "2026-11-15",
-              "count": 17
+              "count": 18
             },
             {
               "date": "2026-11-16",
-              "count": 14
+              "count": 13
             },
             {
               "date": "2026-11-17",
@@ -1775,18 +1775,14 @@
             },
             {
               "date": "2026-12-03",
-              "count": 20
-            },
-            {
-              "date": "2026-12-04",
-              "count": 31
+              "count": 21
             }
           ]
         ],
         "repoLines": [
           {
             "hash": "→",
-            "msg": "stay-quiet · 477 commit"
+            "msg": "stay-quiet · 457 commit"
           },
           {
             "hash": "→",
@@ -1802,10 +1798,6 @@
           },
           {
             "hash": "→",
-            "msg": "lenathea913 · 10 commit"
-          },
-          {
-            "hash": "→",
             "msg": "BelajarLog · 7 commit"
           },
           {
@@ -1814,7 +1806,11 @@
           },
           {
             "hash": "→",
-            "msg": "project-gabut · 5 commit"
+            "msg": "RAG-UMKM-Assistant-Template · 5 commit"
+          },
+          {
+            "hash": "→",
+            "msg": "umkm-assistant · 5 commit"
           }
         ],
         "pinned": [
@@ -1846,7 +1842,7 @@
       }
     },
     "weather": {
-      "at": "2026-12-03T18:46:42.880Z",
+      "at": "2026-12-03T18:49:43.435Z",
       "data": {
         "temp": 26,
         "code": 2,
@@ -1854,7 +1850,7 @@
       }
     },
     "avatar": {
-      "at": "2026-12-03T18:46:42.880Z",
+      "at": "2026-12-03T18:49:43.435Z",
       "data": {
         "grid": 22,
         "rows": [
