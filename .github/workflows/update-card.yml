@@ -2,7 +2,7 @@ name: Perbarui kartu profil
 
 on:
   schedule:
-    - cron: '0 */6 * * *' # tiap 6 jam
+    - cron: '0 3 * * *' # sekali sehari, 03:00 UTC (10:00 WIB)
   workflow_dispatch:
   push:
     branches: [main]

@@ -916,12 +916,19 @@ async function main() {
   const svg = render(data, cfg, avatar)
   const outDir = path.join(ROOT, 'assets')
   await mkdir(outDir, { recursive: true })
-  await writeFile(path.join(outDir, 'showcase.svg'), svg, 'utf8')
+
+  // Tanpa token hasilnya tidak lengkap (tanpa streak/heatmap/pinned), jadi
+  // jangan menimpa SVG yang sudah ter-commit dan sedang tampil di profil.
+  const fileName = TOKEN ? 'showcase.svg' : 'showcase.local.svg'
+  await writeFile(path.join(outDir, fileName), svg, 'utf8')
   console.log(
-    `ok: assets/showcase.svg (${(svg.length / 1024).toFixed(1)} KB) · ` +
+    `ok: assets/${fileName} (${(svg.length / 1024).toFixed(1)} KB) · ` +
       `${data.commits.length} commit · ${data.languages.length} bahasa · ` +
       `${data.repos.length} repo · cuaca ${weather.temp ?? '—'}°C`,
   )
+  if (!TOKEN) {
+    console.log('info: tanpa GITHUB_TOKEN, assets/showcase.svg tidak diubah (pakai showcase.local.svg).')
+  }
 }
 
 main().catch((err) => {

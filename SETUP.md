@@ -23,7 +23,8 @@ Isi kartu:
 
 ```bash
 cd github-profile
-npm run build     # hasil: assets/showcase.svg
+npm run build     # dengan token  -> assets/showcase.svg
+                  # tanpa token   -> assets/showcase.local.svg (kartu live tidak ditimpa)
 npm run preview   # hasil: preview-inline.html, buka di browser
 ```
 
@@ -41,7 +42,7 @@ GITHUB_TOKEN=ghp_xxx npm run build
 3. Buka **Settings → Actions → General → Workflow permissions**, pilih
    **Read and write permissions**, simpan.
 4. Jalankan workflow **Perbarui kartu profil** sekali lewat tab Actions
-   (atau tunggu jadwal 6 jam).
+   (atau tunggu jadwal harian, 03:00 UTC).
 5. Profil GitHub akan menampilkan `README.md` beserta kartunya.
 
 ## Kustomisasi
