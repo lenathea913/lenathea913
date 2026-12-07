@@ -1,9 +1,9 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-06T11:20:16.903Z",
+  "updatedAt": "2026-12-07T12:36:37.310Z",
   "sections": {
     "profile": {
-      "at": "2026-12-06T11:20:16.903Z",
+      "at": "2026-12-07T12:36:37.310Z",
       "data": {
         "name": "Rachellie",
         "bio": "You can't go forward while looking backward.",
@@ -13,7 +13,7 @@
       }
     },
     "repos": {
-      "at": "2026-12-06T11:20:16.903Z",
+      "at": "2026-12-07T12:36:37.310Z",
       "data": {
         "repos": [
           {
@@ -21,14 +21,14 @@
             "description": "Alat Windows (Python + batch) untuk membuat 1-10 commit otomatis ke aktivitas.txt, lalu push sekali ke GitHub — tanpa kredensial di repo, lengkap dengan dry-run dan jeda antar-commit.",
             "stars": 0,
             "language": "Python",
-            "pushed": "2026-12-05T13:21:52Z"
+            "pushed": "2026-12-06T19:25:05Z"
           },
           {
             "name": "lenathea913",
             "description": "",
             "stars": 0,
             "language": "JavaScript",
-            "pushed": "2026-12-05T11:28:04Z"
+            "pushed": "2026-12-06T11:20:23Z"
           },
           {
             "name": "aegisTrade",
@@ -182,11 +182,11 @@
       }
     },
     "commits": {
-      "at": "2026-12-06T11:20:16.903Z",
+      "at": "2026-12-07T12:36:37.310Z",
       "data": [
         {
-          "hash": "29e513a",
-          "msg": "Catat aktivitas 10/10: menyusun daftar pekerjaan berikutnya"
+          "hash": "40f3fdd",
+          "msg": "Catat aktivitas 10/10: merapikan catatan kerja"
         },
         {
           "hash": "47c1556",
@@ -219,14 +219,14 @@
       ]
     },
     "graphql": {
-      "at": "2026-12-06T11:20:16.903Z",
+      "at": "2026-12-07T12:36:37.310Z",
       "data": {
         "stats": {
-          "commits": 633,
+          "commits": 673,
           "prs": 1,
           "streak": 34,
-          "current": 4,
-          "year": 657
+          "current": 6,
+          "year": 697
         },
         "calendar": [
           [
@@ -1792,14 +1792,18 @@
           [
             {
               "date": "2026-12-06",
-              "count": 0
+              "count": 20
+            },
+            {
+              "date": "2026-12-07",
+              "count": 20
             }
           ]
         ],
         "repoLines": [
           {
             "hash": "→",
-            "msg": "stay-quiet · 502 commit"
+            "msg": "stay-quiet · 542 commit"
           },
           {
             "hash": "→",
@@ -1832,6 +1836,12 @@
         ],
         "pinned": [
           {
+            "name": "RAG-UMKM-Assistant-2.0",
+            "description": "Asisten AI RAG UMKM (Batik Larasati): Next.js + Ollama/IBM Granite atau Google Gemini, tanpa Langflow",
+            "stars": 1,
+            "language": "TypeScript"
+          },
+          {
             "name": "DiffKit",
             "description": "Free, open-source offline JSON/CSV diff tool that runs entirely in your browser — pick two files, choose the row key, see added/removed/changed rows. Nothing is ever uploaded. Vanilla JS + Vite, MIT.",
             "stars": 0,
@@ -1848,26 +1858,20 @@
             "description": "Free, open-source stock trading journal that runs fully local in your browser — P&L, R-multiple, win rate, profit factor, performance score, equity curve, P&L calendar and CSV import/export. Vanilla JS + Vite, no server, no account. MIT.",
             "stars": 0,
             "language": "JavaScript"
-          },
-          {
-            "name": "BelajarLog",
-            "description": "Free, open-source daily learning journal that runs fully local in your browser — log sessions (topic, duration, reflection) and get daily/total summaries. Vanilla JS + Vite, no server, no account. MIT.",
-            "stars": 0,
-            "language": "JavaScript"
           }
         ]
       }
     },
     "weather": {
-      "at": "2026-12-05T11:28:00.399Z",
+      "at": "2026-12-07T12:36:37.310Z",
       "data": {
-        "temp": 27,
-        "code": 80,
+        "temp": 28,
+        "code": 3,
         "isDay": false
       }
     },
     "avatar": {
-      "at": "2026-12-06T11:20:16.903Z",
+      "at": "2026-12-07T12:36:37.310Z",
       "data": {
         "grid": 22,
         "rows": [
